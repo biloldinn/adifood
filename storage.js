@@ -112,6 +112,33 @@ class Storage {
         }
     }
 
+    // ---- ADMIN SETTINGS ----
+    async getAdmins() {
+        const setting = await Settings.findOne({ key: 'admins' });
+        return setting ? setting.value : [];
+    }
+
+    async addAdmin(adminId) {
+        let setting = await Settings.findOne({ key: 'admins' });
+        if (!setting) {
+            setting = new Settings({ key: 'admins', value: [] });
+        }
+        if (!setting.value.includes(adminId)) {
+            setting.value.push(adminId);
+            setting.markModified('value');
+            await setting.save();
+        }
+    }
+
+    async removeAdmin(adminId) {
+        let setting = await Settings.findOne({ key: 'admins' });
+        if (setting && setting.value.includes(adminId)) {
+            setting.value = setting.value.filter(id => id !== adminId);
+            setting.markModified('value');
+            await setting.save();
+        }
+    }
+
     // ---- GROUP SETTINGS ----
     async getGroupId() {
         const setting = await Settings.findOne({ key: 'groupId' });

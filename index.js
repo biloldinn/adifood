@@ -4,7 +4,7 @@ const mongoose = require('mongoose');
 const { Storage } = require('./storage');
 
 const BOT_TOKEN = process.env.BOT_TOKEN;
-const ADMIN_ID = parseInt(process.env.ADMIN_ID);
+const MAIN_ADMIN_ID = parseInt(process.env.ADMIN_ID);
 const MONGO_URI = process.env.MONGO_URI;
 
 mongoose.connect(MONGO_URI).then(() => {
@@ -21,6 +21,12 @@ bot.use(session());
 const carts = new Map();
 const tempData = new Map();
 
+async function checkAdmin(userId) {
+    if (userId === MAIN_ADMIN_ID) return true;
+    const admins = await storage.getAdmins();
+    return admins.includes(userId);
+}
+
 // ---------- MENYU ----------
 const mainMenu = Markup.keyboard([
     ['🍔 Menu', '⭐ Mega Aksiyalar'],
@@ -34,7 +40,8 @@ const adminMenu = Markup.keyboard([
     ['➕ Mahsulot qo\'shish', '➖ Mahsulot o\'chirish', '✏️ Mahsulot tahrirlash'],
     ['📂 Kategoriyalar', '💳 To\'lov sozlamalari'],
     ['⚙️ Guruh sozlamalari', '📢 Reklama yuborish'],
-    ['📥 Fikr va takliflar o\'qish', '📤 Asosiy menyu']
+    ['👑 Admin boshqaruvi', '📥 Fikr va takliflar o\'qish'],
+    ['📤 Asosiy menyu']
 ]).resize();
 
 // ---------- /START ----------
@@ -43,7 +50,7 @@ bot.start(async (ctx) => {
     if(ctx.chat.type !== 'private') return;
 
     const user = ctx.from;
-    const isAdmin = user.id === ADMIN_ID;
+    const isAdmin = await checkAdmin(user.id);
     
     await storage.addUser(user.id, user.username, user.first_name);
     
@@ -168,7 +175,7 @@ bot.hears('ℹ️ Bot haqida', async (ctx) => {
     const text = `🤖 *AdiFood bot haqida*\n\n` +
                  `Bu bot orqali siz oson va tezkor taom buyurtma qilishingiz mumkin!\n\n` +
                  `👨‍💻 *Dasturchi:* [Turgunboyev Biloliddin](https://t.me/Dasturch1_bt)\n` +
-                 `📌 Versiya: 3.1 (MongoDB + Guruh xabarnomasi)\n`;
+                 `📌 Versiya: 3.2 (Multi-Admin)\n`;
     await ctx.reply(text, { parse_mode: 'Markdown', disable_web_page_preview: true });
 });
 
@@ -199,10 +206,11 @@ bot.hears('⭐ Mega Aksiyalar', async (ctx) => {
 bot.on('photo', async (ctx, next) => {
     if(ctx.chat.type !== 'private') return next();
     const userId = ctx.from.id;
+    const isAdmin = await checkAdmin(userId);
     
     // Mahsulot qo'shish uchun
-    if (userId === ADMIN_ID && tempData.has(`add_product_${ADMIN_ID}`)) {
-        const data = tempData.get(`add_product_${ADMIN_ID}`);
+    if (isAdmin && tempData.has(`add_product_${userId}`)) {
+        const data = tempData.get(`add_product_${userId}`);
         if (data.step === 'image') {
             const photo = ctx.message.photo[ctx.message.photo.length - 1];
             data.image = photo.file_id;
@@ -213,11 +221,11 @@ bot.on('photo', async (ctx, next) => {
     }
     
     // Guruhga rasm bilan reklama yuborish
-    if (userId === ADMIN_ID && tempData.has(`broadcast_${ADMIN_ID}`)) {
+    if (isAdmin && tempData.has(`broadcast_${userId}`)) {
         const groupId = await storage.getGroupId();
         if (!groupId) {
             await ctx.reply("❌ Guruh ID si o'rnatilmagan! Avval '⚙️ Guruh sozlamalari' bo'limidan guruhni sozlang.");
-            tempData.delete(`broadcast_${ADMIN_ID}`);
+            tempData.delete(`broadcast_${userId}`);
             return;
         }
         
@@ -230,7 +238,7 @@ bot.on('photo', async (ctx, next) => {
         } catch (err) {
             await ctx.reply("❌ Xatolik yuz berdi. Bot guruhga qo'shilganiga va xabar yozish huquqi borligiga ishonch hosil qiling.\nXato: " + err.message);
         }
-        tempData.delete(`broadcast_${ADMIN_ID}`);
+        tempData.delete(`broadcast_${userId}`);
         return;
     }
     
@@ -243,6 +251,7 @@ bot.on('text', async (ctx, next) => {
     
     const userId = ctx.from.id;
     const text = ctx.message.text;
+    const isAdmin = await checkAdmin(userId);
     
     // Mijoz buyurtma rasmiylashtirishi
     if (tempData.has(`name_${userId}`)) {
@@ -290,7 +299,6 @@ bot.on('text', async (ctx, next) => {
         tempData.delete(`phone_${userId}`);
         tempData.delete(`name_${userId}`);
         
-        // Admin to'lov sozlamalari
         const pSettings = await storage.getPaymentSettings();
         
         let text2 = `✅ *Buyurtma qabul qilindi!*\n\n`;
@@ -303,11 +311,10 @@ bot.on('text', async (ctx, next) => {
         text2 += `⏳ Admin tasdiqlashini kuting.`;
         await ctx.reply(text2, { parse_mode: 'Markdown' });
         
-        // Adminga xabar
         const adminText = `🔔 *Yangi buyurtma!* #${order.id}\n👤 ${order.name}\n📱 ${order.phone}\n📍 ${order.address}\n💰 ${order.total} so'm`;
         try {
-            await bot.telegram.sendMessage(ADMIN_ID, adminText, { parse_mode: 'Markdown' });
-        } catch (e) { console.log(e); }
+            await bot.telegram.sendMessage(MAIN_ADMIN_ID, adminText, { parse_mode: 'Markdown' });
+        } catch (e) {}
         return;
     }
 
@@ -323,15 +330,14 @@ bot.on('text', async (ctx, next) => {
         tempData.delete(`feedback_${userId}`);
         await ctx.reply("✅ Fikringiz adminga yuborildi. Rahmat!");
         try {
-            await bot.telegram.sendMessage(ADMIN_ID, `💡 *Yangi fikr/taklif* (ID: ${userId}):\n\n${text}`, { parse_mode: 'Markdown' });
+            await bot.telegram.sendMessage(MAIN_ADMIN_ID, `💡 *Yangi fikr/taklif* (ID: ${userId}):\n\n${text}`, { parse_mode: 'Markdown' });
         } catch(e) {}
         return;
     }
     
     // ================= ADMIN QISMI =================
-    if (userId === ADMIN_ID) {
+    if (isAdmin) {
         
-        // Admin: Asosiy menyu ga qaytish
         if (text === '📤 Asosiy menyu') {
             await ctx.reply('Asosiy menyuga qaytdingiz.', mainMenu);
             return;
@@ -362,28 +368,28 @@ bot.on('text', async (ctx, next) => {
         if (text === '⚙️ Guruh sozlamalari') {
             const gId = await storage.getGroupId();
             let msg = `⚙️ *Guruh sozlamalari*\n\nJoriy guruh ID si: \`${gId || "O'rnatilmagan"}\`\n\nYangi guruh ID sini o'rnatish uchun uni yuboring. (Masalan: -100123456789)\n_Yoki botni guruhga qo'shib, guruhda /setgroup buyrug'ini yozing._`;
-            tempData.set(`set_group_${ADMIN_ID}`, true);
+            tempData.set(`set_group_${userId}`, true);
             await ctx.reply(msg, { parse_mode: 'Markdown' });
             return;
         }
-        if (tempData.has(`set_group_${ADMIN_ID}`)) {
+        if (tempData.has(`set_group_${userId}`)) {
             await storage.saveGroupId(text);
-            tempData.delete(`set_group_${ADMIN_ID}`);
+            tempData.delete(`set_group_${userId}`);
             await ctx.reply(`✅ Guruh ID si saqlandi: ${text}`);
             return;
         }
         
         // Admin: Reklama yuborish
         if (text === '📢 Reklama yuborish') {
-            tempData.set(`broadcast_${ADMIN_ID}`, true);
+            tempData.set(`broadcast_${userId}`, true);
             await ctx.reply("📢 Guruhga yuboriladigan rasm va matnni (yoki faqat matnni) yuboring:");
             return;
         }
-        if (tempData.has(`broadcast_${ADMIN_ID}`)) {
+        if (tempData.has(`broadcast_${userId}`)) {
             const groupId = await storage.getGroupId();
             if (!groupId) {
                 await ctx.reply("❌ Guruh ID si o'rnatilmagan! Avval '⚙️ Guruh sozlamalari' bo'limidan guruhni sozlang.");
-                tempData.delete(`broadcast_${ADMIN_ID}`);
+                tempData.delete(`broadcast_${userId}`);
                 return;
             }
             
@@ -393,20 +399,45 @@ bot.on('text', async (ctx, next) => {
             } catch (err) {
                 await ctx.reply("❌ Xatolik yuz berdi. Bot guruhga qo'shilganiga va xabar yozish huquqi borligiga ishonch hosil qiling.\nXato: " + err.message);
             }
-            tempData.delete(`broadcast_${ADMIN_ID}`);
+            tempData.delete(`broadcast_${userId}`);
+            return;
+        }
+
+        // Admin: Boshqaruvi
+        if (text === '👑 Admin boshqaruvi') {
+            const admins = await storage.getAdmins();
+            let msg = `👑 *Admin boshqaruvi*\n\nAsosiy admin: \`${MAIN_ADMIN_ID}\`\n\n*Boshqa adminlar:*\n`;
+            if (admins.length === 0) msg += "Hozircha qo'shimcha adminlar yo'q.\n";
+            else admins.forEach(a => msg += `• \`${a}\`\n`);
+            
+            msg += `\n_Yangi admin qo'shish uchun: /addadmin ID_\n_Adminni o'chirish uchun: /deladmin ID_`;
+            await ctx.reply(msg, { parse_mode: 'Markdown' });
+            return;
+        }
+        if (text.startsWith('/addadmin ')) {
+            const idToAd = parseInt(text.split(' ')[1]);
+            if (isNaN(idToAd)) return ctx.reply("ID raqam bo'lishi kerak.");
+            await storage.addAdmin(idToAd);
+            await ctx.reply(`✅ ID ${idToAd} adminga aylantirildi!`);
+            return;
+        }
+        if (text.startsWith('/deladmin ')) {
+            const idToDel = parseInt(text.split(' ')[1]);
+            await storage.removeAdmin(idToDel);
+            await ctx.reply(`🗑 ID ${idToDel} adminlikdan o'chirildi!`);
             return;
         }
         
         // Admin: To'lov sozlamalari 
-        if (tempData.has(`change_card_${ADMIN_ID}`)) {
+        if (tempData.has(`change_card_${userId}`)) {
             await storage.savePaymentSettings({ cardNumber: text });
-            tempData.delete(`change_card_${ADMIN_ID}`);
+            tempData.delete(`change_card_${userId}`);
             await ctx.reply(`✅ Karta raqami saqlandi!`);
             return;
         }
-        if (tempData.has(`change_holder_${ADMIN_ID}`)) {
+        if (tempData.has(`change_holder_${userId}`)) {
             await storage.savePaymentSettings({ cardHolder: text });
-            tempData.delete(`change_holder_${ADMIN_ID}`);
+            tempData.delete(`change_holder_${userId}`);
             await ctx.reply(`✅ Karta egasi saqlandi!`);
             return;
         }
@@ -424,7 +455,7 @@ bot.on('text', async (ctx, next) => {
             const pId = text.split(' ')[1];
             const prod = await storage.getProduct(pId);
             if (!prod) return ctx.reply("❌ Mahsulot topilmadi.");
-            tempData.set(`edit_prod_${ADMIN_ID}`, { id: prod.id, step: 'field' });
+            tempData.set(`edit_prod_${userId}`, { id: prod.id, step: 'field' });
             
             const buttons = Markup.inlineKeyboard([
                 [Markup.button.callback("Nomi", "editfield_name"), Markup.button.callback("Narxi", "editfield_price")],
@@ -434,15 +465,15 @@ bot.on('text', async (ctx, next) => {
             return;
         }
         
-        if (tempData.has(`edit_prod_${ADMIN_ID}`)) {
-            const data = tempData.get(`edit_prod_${ADMIN_ID}`);
+        if (tempData.has(`edit_prod_${userId}`)) {
+            const data = tempData.get(`edit_prod_${userId}`);
             if (data.step === 'value') {
                 const update = {};
                 if (data.field === 'price' || data.field === 'discount') update[data.field] = Number(text);
                 else update[data.field] = text;
                 
                 await storage.updateProduct(data.id, update);
-                tempData.delete(`edit_prod_${ADMIN_ID}`);
+                tempData.delete(`edit_prod_${userId}`);
                 await ctx.reply("✅ Mahsulot yangilandi!");
                 return;
             }
@@ -450,13 +481,13 @@ bot.on('text', async (ctx, next) => {
         
         // Admin: Mahsulot qo'shish
         if (text === '➕ Mahsulot qo\'shish') {
-            tempData.set(`add_product_${ADMIN_ID}`, { step: 'name' });
+            tempData.set(`add_product_${userId}`, { step: 'name' });
             await ctx.reply('✍️ Yangi mahsulot nomini kiriting:');
             return;
         }
         
-        if (tempData.has(`add_product_${ADMIN_ID}`)) {
-            const data = tempData.get(`add_product_${ADMIN_ID}`);
+        if (tempData.has(`add_product_${userId}`)) {
+            const data = tempData.get(`add_product_${userId}`);
             if (data.step === 'name') {
                 data.name = text; data.step = 'price';
                 await ctx.reply('💰 Mahsulot narxini kiriting:'); return;
@@ -478,7 +509,7 @@ bot.on('text', async (ctx, next) => {
                     image: data.image, discount: data.discount
                 };
                 await storage.addProduct(newItem);
-                tempData.delete(`add_product_${ADMIN_ID}`);
+                tempData.delete(`add_product_${userId}`);
                 await ctx.reply(`✅ Qo'shildi: ${data.name}`);
                 return;
             }
@@ -508,7 +539,8 @@ bot.on('text', async (ctx, next) => {
 
 // Guruhda admin /setgroup deb yozsa
 bot.command('setgroup', async (ctx) => {
-    if (ctx.from.id !== ADMIN_ID) return;
+    const isAdmin = await checkAdmin(ctx.from.id);
+    if (!isAdmin) return;
     if (ctx.chat.type === 'private') {
         return ctx.reply("Bu buyruqni guruh ichida yozishingiz kerak.");
     }
@@ -520,9 +552,12 @@ bot.command('setgroup', async (ctx) => {
 
 // Admin callbacklari (Mahsulot tahrirlash uchun)
 bot.action(/editfield_(.+)/, async (ctx) => {
-    if (ctx.from.id !== ADMIN_ID) return;
+    const userId = ctx.from.id;
+    const isAdmin = await checkAdmin(userId);
+    if (!isAdmin) return;
+    
     const field = ctx.match[1];
-    const data = tempData.get(`edit_prod_${ADMIN_ID}`);
+    const data = tempData.get(`edit_prod_${userId}`);
     if (data) {
         data.step = 'value';
         data.field = field;
@@ -554,7 +589,7 @@ bot.on('location', async (ctx) => {
         
         await ctx.reply(`✅ Buyurtma qabul qilindi!\n\nJami: ${order.total} so'm.\nAdmin tasdiqlashini kuting.`);
         try {
-            await bot.telegram.sendMessage(ADMIN_ID, `🔔 Yangi buyurtma!\n#${order.id}\nManzil lokatsiya tashlandi.`);
+            await bot.telegram.sendMessage(MAIN_ADMIN_ID, `🔔 Yangi buyurtma!\n#${order.id}\nManzil lokatsiya tashlandi.`);
         } catch(e) {}
     }
 });
